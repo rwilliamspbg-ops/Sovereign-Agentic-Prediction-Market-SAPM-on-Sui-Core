@@ -106,6 +106,10 @@ func (h *HybridKEX) Decapsulate(peerPub []byte, ct []byte) ([]byte, error) {
 		return nil, err
 	}
 
+	if len(ct) != kyber.CiphertextSize {
+		return nil, errors.New("invalid ciphertext length")
+	}
+
 	ss := make([]byte, kyber.SharedKeySize)
 	h.pqPriv.DecapsulateTo(ss, ct)
 
@@ -113,6 +117,14 @@ func (h *HybridKEX) Decapsulate(peerPub []byte, ct []byte) ([]byte, error) {
 	copy(combined[:len(classicalShared)], classicalShared)
 	copy(combined[len(classicalShared):], ss)
 	return combined, nil
+}
+
+// withLabel returns a freshly allocated infoBase || label, never aliasing
+// infoBase's backing array.
+func withLabel(infoBase []byte, label string) []byte {
+	out := make([]byte, 0, len(infoBase)+len(label))
+	out = append(out, infoBase...)
+	return append(out, label...)
 }
 
 // DeriveSymmetricKey derives a symmetric key of `length` bytes from the
@@ -146,9 +158,9 @@ func DeriveSessionKeys(shared []byte, salt []byte, infoBase []byte, keyLen int) 
 	if keyLen <= 0 {
 		return nil, errors.New("invalid key length")
 	}
-	clientInfo := append(infoBase, []byte("|client write")...)
-	serverInfo := append(infoBase, []byte("|server write")...)
-	exporterInfo := append(infoBase, []byte("|exporter")...)
+	clientInfo := withLabel(infoBase, "|client write")
+	serverInfo := withLabel(infoBase, "|server write")
+	exporterInfo := withLabel(infoBase, "|exporter")
 
 	ck, err := DeriveSymmetricKey(shared, salt, clientInfo, keyLen)
 	if err != nil {
@@ -167,11 +179,11 @@ func DeriveSessionKeys(shared []byte, salt []byte, infoBase []byte, keyLen int) 
 }
 
 // DeriveResumptionPSK derives a PSK suitable for session resumption from the
-// combined shared secret using the exporter label. Returns `pskLen` bytes.
+// combined shared secret using HKDF info = infoBase || "|resumption psk".
+// Returns `pskLen` bytes.
 func DeriveResumptionPSK(shared []byte, salt []byte, infoBase []byte, pskLen int) ([]byte, error) {
 	if pskLen <= 0 {
 		return nil, errors.New("invalid psk length")
 	}
-	exporterInfo := append(infoBase, []byte("|resumption psk")...)
-	return DeriveSymmetricKey(shared, salt, exporterInfo, pskLen)
+	return DeriveSymmetricKey(shared, salt, withLabel(infoBase, "|resumption psk"), pskLen)
 }
